@@ -75,7 +75,7 @@ def snippet(site):
     enc = quote(site, safe="")
     return (
         f'<a href="{BASE}{enc}/prev" rel="prev" data-infinity-webring="prev">←</a>'
-        f" Infinity Websing "
+        f" Infinity Webring "
         f'<a href="{BASE}{enc}/next" rel="next" data-infinity-webring="next">→</a>'
     )
 
