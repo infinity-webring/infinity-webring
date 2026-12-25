@@ -133,11 +133,6 @@ instructions page (linked next to your site above). It links to:</p>
 <a href="{example}/prev">{example}/prev</a>
 <a href="{example}/next">{example}/next</a>
 </pre>
-<h2>Verifying membership</h2>
-<p>A member page is linked to the ring if it contains
-<code>&lt;a data-infinity-webring="prev"&gt;</code> and
-<code>&lt;a data-infinity-webring="next"&gt;</code> elements whose <code>href</code> is
-<code>{html.escape(BASE)}&lt;percent-encoded member URL&gt;/prev</code> and <code>.../next</code>.</p>
 </body>
 </html>
 """
