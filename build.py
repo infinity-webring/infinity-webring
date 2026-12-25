@@ -18,6 +18,10 @@ That decoded layout is what this script writes.
 import html
 import shutil
 import sys
+import traceback
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
@@ -29,6 +33,8 @@ TITLE = "infinity webring"
 BASE = "https://infinity-webring.github.io/infinity-webring/"
 REPO = "infinity-webring/infinity-webring"
 BRANCH = "main"
+FETCH_TIMEOUT = 15  # seconds per member page
+FETCH_LIMIT = 5 * 1024 * 1024  # bytes read per member page
 
 
 WARNINGS = []
@@ -65,6 +71,69 @@ def load_sites():
     if not sites:
         sys.exit("sites/: no valid sites")
     return sites
+
+
+class RingLinkParser(HTMLParser):
+    """Collect hrefs of <a data-infinity-webring="prev|next">."""
+
+    def __init__(self):
+        super().__init__()
+        self.links = {"prev": [], "next": []}
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "a":
+            return
+        a = dict(attrs)
+        kind = a.get("data-infinity-webring")
+        if kind in self.links and a.get("href"):
+            self.links[kind].append(a["href"])
+
+
+def path_key(url):
+    """Compare URLs the way the host resolves them: decoded, slashes merged."""
+    return [p for p in unquote(url).split("/") if p]
+
+
+def fetch(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "infinity-webring-checker"})
+    with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT) as r:
+        body = r.read(FETCH_LIMIT)
+        charset = r.headers.get_content_charset() or "utf-8"
+    return body.decode(charset, errors="replace")
+
+
+def is_linked(site):
+    """True if the page at site has both ring links pointing at its own prev/next.
+
+    A site that fails to load counts as not linked.
+    """
+    try:
+        page = fetch(site)
+    except Exception as e:
+        print(f"::notice::{site}: could not load ({e}); showing instructions")
+        return False
+    parser = RingLinkParser()
+    parser.feed(page)
+    enc = quote(site, safe="")
+    for kind in ("prev", "next"):
+        want = path_key(f"{BASE}{enc}/{kind}")
+        if not any(path_key(h) == want for h in parser.links[kind]):
+            print(f"::notice::{site}: no {kind} ring link; showing instructions")
+            return False
+    return True
+
+
+def find_linked(sites):
+    """Set of sites that link to the ring. On any unexpected failure, return an
+    empty set so that instructions are shown for everyone."""
+    try:
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            results = list(pool.map(is_linked, sites))
+        return {s for s, ok in zip(sites, results) if ok}
+    except Exception:
+        traceback.print_exc()
+        print("::warning::link check failed; showing instructions for all sites")
+        return set()
 
 
 def disk_dir(url):
@@ -128,12 +197,14 @@ def instructions_page(site):
 """
 
 
-def index_page(sites):
-    items = "\n".join(
-        f'<li><a href="{html.escape(s, quote=True)}">{html.escape(s)}</a>'
-        f' (<a href="{html.escape(quote(s, safe=""))}/instructions">instructions</a>)</li>'
-        for s in sites
-    )
+def index_page(sites, linked):
+    def item(s):
+        li = f'<li><a href="{html.escape(s, quote=True)}">{html.escape(s)}</a>'
+        if s not in linked:
+            li += f' (<a href="{html.escape(quote(s, safe=""))}/instructions">instructions</a>)'
+        return li + "</li>"
+
+    items = "\n".join(item(s) for s in sites)
     example = html.escape(quote(sites[0], safe=""))
     return f"""<!DOCTYPE html>
 <html>
@@ -207,9 +278,12 @@ def not_found_page():
 def main():
     # --strict: exit non-zero if any member file was skipped (used by the
     # separate check workflow, so problems are visible without blocking deploy).
+    # --offline: skip fetching member sites; show instructions for all.
     strict = "--strict" in sys.argv[1:]
+    offline = "--offline" in sys.argv[1:]
     entries = load_sites()
     sites = [url for url, _ in entries]
+    linked = set() if offline else find_linked(sites)
     if OUT.exists():
         shutil.rmtree(OUT)
     OUT.mkdir()
@@ -219,10 +293,11 @@ def main():
         prv = sites[(i - 1) % len(sites)]
         (OUT / d / "next.html").write_text(redirect_page(nxt))
         (OUT / d / "prev.html").write_text(redirect_page(prv))
-        (OUT / d / "instructions.html").write_text(instructions_page(site))
-    (OUT / "index.html").write_text(index_page(sites))
+        if site not in linked:
+            (OUT / d / "instructions.html").write_text(instructions_page(site))
+    (OUT / "index.html").write_text(index_page(sites, linked))
     (OUT / "404.html").write_text(not_found_page())
-    print(f"built {len(sites)} sites into {OUT} ({len(WARNINGS)} skipped)")
+    print(f"built {len(sites)} sites into {OUT} ({len(WARNINGS)} skipped, {len(linked)} linked)")
     if strict and WARNINGS:
         sys.exit(1)
 
