@@ -112,6 +112,7 @@ def instructions_page(site):
 <html>
 <head>
 <meta charset="utf-8">
+<meta name="robots" content="noindex">
 <title>Instructions for {s} - {TITLE}</title>
 </head>
 <body>
