@@ -66,9 +66,46 @@ def redirect_page(target):
 """
 
 
+def snippet(site):
+    """HTML a member pastes into their site.
+
+    The data-infinity-webring attributes let scrapers find the ring links
+    and check their hrefs point back at this member's own prev/next pages.
+    """
+    enc = quote(site, safe="")
+    return (
+        f'<a href="{BASE}{enc}/prev" rel="prev" data-infinity-webring="prev">←</a>'
+        f" Infinity Websing "
+        f'<a href="{BASE}{enc}/next" rel="next" data-infinity-webring="next">→</a>'
+    )
+
+
+def instructions_page(site):
+    s = html.escape(site)
+    code = snippet(site)
+    return f"""<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Instructions for {s} - {TITLE}</title>
+</head>
+<body>
+<h1>Instructions for {s}</h1>
+<p>Add this HTML to <a href="{html.escape(site, quote=True)}">{s}</a>:</p>
+<pre>{html.escape(code)}</pre>
+<p>Keep the <code>data-infinity-webring</code> attributes: they let scrapers verify that your site links to the ring.</p>
+<p>Preview:</p>
+<p>{code}</p>
+<p><a href="{BASE}">Back to the member list</a></p>
+</body>
+</html>
+"""
+
+
 def index_page(sites):
     items = "\n".join(
-        f'<li><a href="{html.escape(s, quote=True)}">{html.escape(s)}</a></li>'
+        f'<li><a href="{html.escape(s, quote=True)}">{html.escape(s)}</a>'
+        f' (<a href="{html.escape(quote(s, safe=""))}/instructions">instructions</a>)</li>'
         for s in sites
     )
     example = html.escape(quote(sites[0], safe=""))
@@ -85,7 +122,8 @@ def index_page(sites):
 {items}
 </ol>
 <h2>Joining</h2>
-<p>Add your URL to <code>sites.txt</code> by pull request, then link to:</p>
+<p>Add your URL to <code>sites.txt</code> by pull request, then add the HTML from your
+instructions page (linked next to your site above). It links to:</p>
 <pre>
 &lt;this site&gt;/&lt;your URL, percent-encoded&gt;/prev
 &lt;this site&gt;/&lt;your URL, percent-encoded&gt;/next
@@ -95,6 +133,11 @@ def index_page(sites):
 <a href="{example}/prev">{example}/prev</a>
 <a href="{example}/next">{example}/next</a>
 </pre>
+<h2>Verifying membership</h2>
+<p>A member page is linked to the ring if it contains
+<code>&lt;a data-infinity-webring="prev"&gt;</code> and
+<code>&lt;a data-infinity-webring="next"&gt;</code> elements whose <code>href</code> is
+<code>{html.escape(BASE)}&lt;percent-encoded member URL&gt;/prev</code> and <code>.../next</code>.</p>
 </body>
 </html>
 """
@@ -131,6 +174,7 @@ def main():
         prv = sites[(i - 1) % len(sites)]
         (OUT / d / "next.html").write_text(redirect_page(nxt))
         (OUT / d / "prev.html").write_text(redirect_page(prv))
+        (OUT / d / "instructions.html").write_text(instructions_page(site))
     (OUT / "index.html").write_text(index_page(sites))
     (OUT / "404.html").write_text(not_found_page())
     print(f"built {len(sites)} sites into {OUT}")
