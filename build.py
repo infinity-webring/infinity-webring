@@ -133,7 +133,6 @@ def main():
         (OUT / d / "prev.html").write_text(redirect_page(prv))
     (OUT / "index.html").write_text(index_page(sites))
     (OUT / "404.html").write_text(not_found_page())
-    (OUT / ".nojekyll").write_text("")
     print(f"built {len(sites)} sites into {OUT}")
 
 
