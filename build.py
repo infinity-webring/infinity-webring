@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Generate the static webring site from sites.txt.
+"""Generate the static webring site from sites/.
+
+Each member is one file in sites/ whose name is the percent-encoded member
+URL (file contents are ignored). Ring order is filename order.
 
 For every member URL, a member links to
     <BASE>/<urlencoded member url>/next
@@ -13,32 +16,54 @@ That decoded layout is what this script writes.
 """
 
 import html
-import posixpath
 import shutil
 import sys
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent
-SITES = ROOT / "sites.txt"
+SITES = ROOT / "sites"
 OUT = ROOT / "_site"
 TITLE = "infinity webring"
 # Public root of the site; used where a relative link cannot work (404 page).
 BASE = "https://infinity-webring.github.io/infinity-webring/"
+REPO = "infinity-webring/infinity-webring"
+BRANCH = "main"
+
+
+WARNINGS = []
+
+
+def warn(file, msg):
+    """Record a problem with one member file; that member is skipped."""
+    WARNINGS.append(msg)
+    # GitHub Actions annotation (shows on the run summary and PR diff).
+    print(f"::warning file=sites/{file}::{msg}")
 
 
 def load_sites():
+    """Return [(url, out_dir)], skipping (with a warning) bad or duplicate files."""
     sites = []
-    for n, line in enumerate(SITES.read_text().splitlines(), 1):
-        line = line.strip()
-        if not line or line.startswith("#"):
+    seen = {}
+    for f in sorted(SITES.iterdir()):
+        if f.name.startswith("."):
             continue
-        parts = urlsplit(line)
+        url = unquote(f.name)
+        parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.netloc:
-            sys.exit(f"sites.txt:{n}: not an http(s) URL: {line}")
-        sites.append(line)
+            warn(f.name, f"skipped: not a percent-encoded http(s) URL: {f.name}")
+            continue
+        d = disk_dir(url)
+        if d is None:
+            warn(f.name, f"skipped: unsupported URL (dot segment): {url}")
+            continue
+        if d in seen:
+            warn(f.name, f"skipped: duplicate of {seen[d]}: {url}")
+            continue
+        seen[d] = url
+        sites.append((url, d))
     if not sites:
-        sys.exit("sites.txt: no sites")
+        sys.exit("sites/: no valid sites")
     return sites
 
 
@@ -46,7 +71,7 @@ def disk_dir(url):
     """Directory (relative to OUT) that a decoded request path for url maps to."""
     segments = [s for s in url.split("/") if s]
     if any(s in (".", "..") for s in segments):
-        sys.exit(f"unsupported URL (dot segment): {url}")
+        return None
     return Path(*segments)
 
 
@@ -122,7 +147,12 @@ def index_page(sites):
 {items}
 </ol>
 <h2>Joining</h2>
-<p>Add your URL to <code>sites.txt</code> by pull request, then add the HTML from your
+<form id="join">
+<label>Your site URL: <input id="join-url" type="url" placeholder="https://example.com/" required></label>
+<button type="submit">Open pull request</button>
+</form>
+<p>This opens GitHub with a new file in <code>sites/</code> named after your URL; press
+"Propose changes", then "Create pull request". Once merged, add the HTML from your
 instructions page (linked next to your site above). It links to:</p>
 <pre>
 &lt;this site&gt;/&lt;your URL, percent-encoded&gt;/prev
@@ -133,6 +163,26 @@ instructions page (linked next to your site above). It links to:</p>
 <a href="{example}/prev">{example}/prev</a>
 <a href="{example}/next">{example}/next</a>
 </pre>
+<script>
+document.getElementById("join").addEventListener("submit", function (e) {{
+  e.preventDefault();
+  var raw = document.getElementById("join-url").value.trim();
+  var u;
+  try {{ u = new URL(raw); }} catch (_) {{ alert("Not a valid URL"); return; }}
+  if (u.protocol !== "http:" && u.protocol !== "https:") {{ alert("URL must be http(s)"); return; }}
+  // Match Python's quote(safe=""): also escape !'()*
+  var name = encodeURIComponent(raw).replace(/[!'()*]/g, function (c) {{
+    return "%" + c.charCodeAt(0).toString(16).toUpperCase();
+  }});
+  var q = new URLSearchParams({{
+    filename: name,
+    value: raw + "\\n",
+    message: "Add " + raw,
+    description: "Add " + raw + " to the Infinity Webring."
+  }});
+  window.location.href = "https://github.com/{REPO}/new/{BRANCH}/sites?" + q.toString();
+}});
+</script>
 </body>
 </html>
 """
@@ -154,16 +204,15 @@ def not_found_page():
 
 
 def main():
-    sites = load_sites()
+    # --strict: exit non-zero if any member file was skipped (used by the
+    # separate check workflow, so problems are visible without blocking deploy).
+    strict = "--strict" in sys.argv[1:]
+    entries = load_sites()
+    sites = [url for url, _ in entries]
     if OUT.exists():
         shutil.rmtree(OUT)
     OUT.mkdir()
-    seen = {}
-    for i, site in enumerate(sites):
-        d = disk_dir(site)
-        if d in seen:
-            sys.exit(f"duplicate site (same path as {seen[d]}): {site}")
-        seen[d] = site
+    for i, (site, d) in enumerate(entries):
         (OUT / d).mkdir(parents=True, exist_ok=True)
         nxt = sites[(i + 1) % len(sites)]
         prv = sites[(i - 1) % len(sites)]
@@ -172,7 +221,9 @@ def main():
         (OUT / d / "instructions.html").write_text(instructions_page(site))
     (OUT / "index.html").write_text(index_page(sites))
     (OUT / "404.html").write_text(not_found_page())
-    print(f"built {len(sites)} sites into {OUT}")
+    print(f"built {len(sites)} sites into {OUT} ({len(WARNINGS)} skipped)")
+    if strict and WARNINGS:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

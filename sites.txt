@@ -1,3 +1,0 @@
-# One site URL per line, in ring order. Blank lines and lines starting with # are ignored.
-https://kiyuri.ca/
-https://www.brianzhou.org/
