@@ -1,0 +1,5 @@
+# One site URL per line, in ring order. Blank lines and lines starting with # are ignored.
+# The last site's "next" wraps around to the first, and vice versa.
+https://example.com/
+https://example.org/
+https://example.net/
