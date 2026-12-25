@@ -5,8 +5,8 @@ on:
     branches: [main]
   workflow_dispatch:
   schedule:
-    # Re-check member sites for ring links daily.
-    - cron: "17 6 * * *"
+    # Re-check member sites for ring links monthly.
+    - cron: "17 6 1 * *"
 
 permissions:
   contents: read
